@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: splanjox-youtube-mp3-bot
+    runtime: docker
+    healthCheckPath: /health
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
