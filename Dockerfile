@@ -1,5 +1,7 @@
 FROM python:3.12-slim
 
+COPY --from=denoland/deno:bin-2.9.9 /deno /usr/local/bin/deno
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
