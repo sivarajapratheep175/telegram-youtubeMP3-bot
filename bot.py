@@ -30,6 +30,8 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 MAX_FILE_SIZE = 49 * 1024 * 1024
 
 logging.basicConfig(level=logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
