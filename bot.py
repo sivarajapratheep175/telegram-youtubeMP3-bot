@@ -5,6 +5,7 @@ import asyncio
 import logging
 import tempfile
 import json
+import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -14,9 +15,10 @@ from urllib.parse import urlparse
 import yt_dlp
 
 from dotenv import load_dotenv
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.ext import (
     ApplicationBuilder,
+    CallbackQueryHandler,
     CommandHandler,
     MessageHandler,
     ContextTypes,
@@ -28,6 +30,7 @@ load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
 MAX_FILE_SIZE = 49 * 1024 * 1024
+AUDIO_BITRATES = (128, 192, 320)
 
 logging.basicConfig(level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -97,7 +100,7 @@ def valid_youtube_url(url):
         return False
 
 
-def convert_audio(url, output_folder):
+def convert_audio(url, output_folder, bitrate):
 
     output_template = str(
         Path(output_folder) / "%(title).100s.%(ext)s"
@@ -116,7 +119,7 @@ def convert_audio(url, output_folder):
             {
                 "key": "FFmpegExtractAudio",
                 "preferredcodec": "mp3",
-                "preferredquality": "192",
+                "preferredquality": str(bitrate),
             }
         ],
     }
@@ -149,7 +152,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Send a YouTube URL for audio extraction "
         "when you own or have permission to download the content.\n\n"
         "🎧 Output: MP3\n"
-        "🔊 Quality: 192 kbps\n\n"
+        "🔊 Choose 128, 192, or 320 kbps for each download.\n\n"
         "/help - Instructions"
     )
 
@@ -160,26 +163,96 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "📖 How to use:\n\n"
         "1. Copy an eligible YouTube video URL.\n"
         "2. Send the URL to this bot.\n"
-        "3. Wait for audio processing.\n"
-        "4. Receive the MP3 file.\n\n"
+        "3. Choose 128, 192, or 320 kbps.\n"
+        "4. Wait for audio processing and receive the MP3.\n\n"
         "Only use content you are authorized to download."
     )
 
 
 async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
-    url = update.message.text.strip()
+    message = update.message
+    if message is None or message.text is None:
+        return
+
+    url = message.text.strip()
 
     if not valid_youtube_url(url):
 
-        await update.message.reply_text(
+        await message.reply_text(
             "❌ Please send a valid YouTube video URL."
         )
         return
 
-    status = await update.message.reply_text(
-        "⏳ Processing audio...\nPlease wait."
+    selection_id = secrets.token_hex(6)
+    context.user_data["pending_download"] = {
+        "id": selection_id,
+        "url": url,
+    }
+
+    buttons = [
+        InlineKeyboardButton(
+            f"{bitrate} kbps",
+            callback_data=f"mp3:{selection_id}:{bitrate}",
+        )
+        for bitrate in AUDIO_BITRATES
+    ]
+
+    await message.reply_text(
+        "Choose MP3 bitrate for this download:",
+        reply_markup=InlineKeyboardMarkup([buttons]),
     )
+
+
+async def handle_quality_choice(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    query = update.callback_query
+    if query is None:
+        return
+
+    parts = (query.data or "").split(":")
+    if len(parts) != 3 or parts[0] != "mp3":
+        await query.answer("Invalid download selection.", show_alert=True)
+        return
+
+    try:
+        bitrate = int(parts[2])
+    except ValueError:
+        await query.answer("Invalid download selection.", show_alert=True)
+        return
+
+    pending = context.user_data.get("pending_download")
+    if (
+        not isinstance(pending, dict)
+        or pending.get("id") != parts[1]
+        or bitrate not in AUDIO_BITRATES
+    ):
+        await query.answer(
+            "This selection expired. Please send the URL again.",
+            show_alert=True,
+        )
+        return
+
+    status = query.message
+    if not isinstance(status, Message):
+        await query.answer("This download can no longer be started.", show_alert=True)
+        return
+
+    url = pending.get("url")
+    if not isinstance(url, str) or not valid_youtube_url(url):
+        context.user_data.pop("pending_download", None)
+        await query.answer("Invalid download URL.", show_alert=True)
+        return
+
+    context.user_data.pop("pending_download", None)
+    await query.answer()
+    await process_audio(url, status, bitrate)
+
+
+async def process_audio(url, status, bitrate):
+    await status.edit_text("⏳ Processing audio...\nPlease wait.")
 
     try:
 
@@ -188,7 +261,8 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
             audio_path, title = await asyncio.to_thread(
                 convert_audio,
                 url,
-                temp_dir
+                temp_dir,
+                bitrate,
             )
 
             await status.edit_text(
@@ -198,11 +272,11 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             with open(audio_path, "rb") as audio:
 
-                await update.message.reply_audio(
+                await status.reply_audio(
                     audio=audio,
                     title=title[:64],
                     filename="SPLANJOX_Audio.mp3",
-                    caption="🎵 Converted by SPLANJOX"
+                    caption=f"🎵 Converted by SPLANJOX • {bitrate} kbps"
                 )
 
         await status.delete()
@@ -236,6 +310,7 @@ def main():
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
+    app.add_handler(CallbackQueryHandler(handle_quality_choice, pattern=r"^mp3:"))
 
     app.add_handler(
         MessageHandler(
