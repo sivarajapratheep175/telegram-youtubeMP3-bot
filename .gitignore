@@ -1,6 +1,8 @@
+bot_data.pkl
+botdata.pkl
+*.pkl
 .env
-.venv/
-venv/
+bot_files/
 __pycache__/
 *.py[cod]
-cookies.txt
+www.youtube.com_cookies.txt

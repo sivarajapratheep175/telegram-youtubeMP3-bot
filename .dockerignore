@@ -1,0 +1,8 @@
+www.youtube.com_cookies.txt
+.env
+.venv/
+__pycache__/
+*.py[cod]
+*.pkl
+bot_files/
+.git/
