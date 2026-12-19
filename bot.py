@@ -12,6 +12,7 @@ from telegram.request import HTTPXRequest
 
 load_dotenv(); logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 LOGGER = logging.getLogger(__name__); MAX_BYTES = 49 * 1024 * 1024; DOWNLOADS = asyncio.Semaphore(2)
+UPDATE_WORKERS = 8
 SELF_PING_SECONDS = 10 * 60
 self_ping_task = None
 
@@ -78,7 +79,7 @@ def cookie_options(directory):
     return {"cookiefile":str(target)}
 
 def options(directory):
-    result={"noplaylist":True,"socket_timeout":30,"retries":3,"fragment_retries":3,"quiet":True,"no_warnings":True,**cookie_options(directory)}
+    result={"noplaylist":True,"socket_timeout":20,"retries":2,"fragment_retries":2,"cachedir":False,"quiet":True,"no_warnings":True,**cookie_options(directory)}
     if shutil.which("deno"): result["js_runtimes"]={"deno":{"path":"deno"}}
     return result
 
@@ -116,7 +117,8 @@ async def link_received(update:Update,context:ContextTypes.DEFAULT_TYPE):
     try:
         info=await asyncio.to_thread(get_info,url)
         if info.get("is_live"): await status.edit_text("Live streams cannot be downloaded. Please use a finished replay."); return
-        context.user_data["selection"]={"url":url,"info":info,"videos":available_videos(info)}
+        # Keep only what the next button click needs. yt-dlp's full info object can be large.
+        context.user_data["selection"]={"url":url,"videos":available_videos(info)}
         buttons=[[InlineKeyboardButton("🎵 MP3",callback_data="type:mp3"),InlineKeyboardButton("🎬 MP4",callback_data="type:mp4")]]
         await status.edit_text("Choose a format:",reply_markup=InlineKeyboardMarkup(buttons))
     except Exception as error:
@@ -178,6 +180,6 @@ def main():
     token=os.getenv("BOT_TOKEN")
     if not token: raise RuntimeError("BOT_TOKEN is not set")
     start_health_server(); request=HTTPXRequest(connect_timeout=30,read_timeout=300,write_timeout=300,pool_timeout=300)
-    app=ApplicationBuilder().token(token).request(request).post_init(post_init).post_shutdown(post_shutdown).concurrent_updates(True).build()
+    app=ApplicationBuilder().token(token).request(request).connection_pool_size(UPDATE_WORKERS).post_init(post_init).post_shutdown(post_shutdown).concurrent_updates(UPDATE_WORKERS).build()
     app.add_handler(CommandHandler("start",start)); app.add_handler(CommandHandler("help",help_command)); app.add_handler(CallbackQueryHandler(button)); app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,link_received)); app.run_polling()
 if __name__=="__main__": main()
