@@ -70,8 +70,10 @@ def youtube_url(text):
     return None
 
 def cookie_options(directory):
-    source=Path("/etc/secrets/cookies.txt")
-    if not source.is_file(): return {}
+    source=Path(os.getenv("COOKIES_FILE", "/etc/secrets/cookies.txt"))
+    if not source.is_file():
+        LOGGER.warning("Cookie file is not available at %s; continuing without cookies", source)
+        return {}
     target=Path(directory)/"cookies.txt"; shutil.copyfile(source,target) # yt-dlp needs a writable cookie jar
     return {"cookiefile":str(target)}
 

@@ -22,7 +22,7 @@ Only download content that you are allowed to download.
 
 1. Create a new **Web Service** from this GitHub repository. Render uses the included Dockerfile and `render.yaml`.
 2. Add `BOT_TOKEN` in Render's environment settings. Do not put this token in Git.
-3. Optional but recommended: create a Render **Secret File** at `/etc/secrets/cookies.txt` containing exported YouTube Netscape-format cookies. This helps when YouTube blocks cloud servers. Never commit or share the file.
+3. Optional but recommended: create a Render **Secret File** named `cookies.txt` containing exported YouTube Netscape-format cookies. Render makes it available at `/etc/secrets/cookies.txt`. Set the Render environment variable `COOKIES_FILE` to `/etc/secrets/cookies.txt`, as shown in your Render settings. This helps when YouTube blocks cloud servers. Never commit or share the file.
 4. Deploy. Use **Manual Deploy → Clear build cache & deploy** after changing code or cookies.
 
 The bot copies Render's read-only cookie file to a temporary writable location for yt-dlp. Every download uses `TemporaryDirectory`, so temporary media is deleted after each download. This matters because Render disk space is small.
