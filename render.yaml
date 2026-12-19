@@ -1,16 +1,8 @@
 services:
-  - type: worker
-    name: telegram-utility-bot
-    runtime: docker
-    plan: 0.5c-512mb
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
+  - type: web
+    name: telegram-youtube-mp3-bot
+    env: docker
+    healthCheckPath: /health
     envVars:
       - key: BOT_TOKEN
         sync: false
-      - key: BOT_DATA_DIR
-        value: /data
-    disk:
-      name: telegram-utility-bot-data
-      mountPath: /data
-      sizeGB: 1
