@@ -1,5 +1,4 @@
 import os
-import json
 import shutil
 import asyncio
 import logging
@@ -45,16 +44,20 @@ def start_health_server():
 
 
 # ---------- cookies (helps when YouTube blocks Render) ----------
-def load_cookies():
-    dest = Path(tempfile.gettempdir()) / "cookies.txt"
-    secret = Path("/etc/secrets/cookies.txt")      # Render Secret File
-    if secret.is_file():
-        shutil.copyfile(secret, dest)              # copy, because yt-dlp writes to it
-        return str(dest)
+# yt-dlp writes to cookiefile, so copy from a read-only secret into dest_dir.
+def prepare_cookiefile(dest_dir):
+    sources = []
+    extra = os.getenv("COOKIES_FILE")
+    if extra:
+        sources.append(Path(extra))
+    sources.append(Path("/etc/secrets/cookies.txt"))  # Render Secret File
+    for src in sources:
+        if src.is_file():
+            dest = Path(dest_dir) / "cookies.txt"
+            shutil.copyfile(src, dest)
+            log.info("Using cookies file")
+            return str(dest)
     return None
-
-
-COOKIES = load_cookies()
 
 
 # ---------- download ----------
@@ -63,21 +66,43 @@ def is_youtube(url):
     return host in ("youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com")
 
 
+def short_reason(error):
+    msg = str(error)
+    low = msg.lower()
+    if "sign in to confirm" in low or "not a bot" in low:
+        return "YouTube blocked this IP. Upload cookies.txt as a Render Secret File."
+    if "403" in low:
+        return "YouTube returned 403 Forbidden (need JS runtime or cookies)."
+    if "ffmpeg" in low:
+        return "ffmpeg failed or is missing."
+    if "file is larger" in low or "max_filesize" in low:
+        return "File is bigger than Telegram's 50 MB limit."
+    return msg[:300]
+
+
 def download_mp3(url, folder):
     options = {
         "format": "bestaudio/best",
-        "outtmpl": f"{folder}/%(id)s.%(ext)s",
+        "outtmpl": str(Path(folder) / "%(id)s.%(ext)s"),
         "noplaylist": True,
-        "quiet": True,
+        "quiet": not DEBUG,
+        "noprogress": True,
         "max_filesize": MAX_SIZE,
+        # Deno is default; also enable Node (Windows often has Node, not Deno).
+        "js_runtimes": {"deno": {}, "node": {}},
+        "retries": 3,
         "postprocessors": [{
             "key": "FFmpegExtractAudio",
             "preferredcodec": "mp3",
             "preferredquality": BITRATE,
         }],
     }
-    if COOKIES:
-        options["cookiefile"] = COOKIES
+    if DEBUG:
+        options["verbose"] = True
+
+    cookiefile = prepare_cookiefile(folder)
+    if cookiefile:
+        options["cookiefile"] = cookiefile
 
     with yt_dlp.YoutubeDL(options) as ydl:
         info = ydl.extract_info(url, download=True)
@@ -85,7 +110,11 @@ def download_mp3(url, folder):
     files = list(Path(folder).glob("*.mp3"))
     if not files:
         raise RuntimeError("MP3 file not created (maybe file too big)")
-    return files[0], info.get("title", "Audio")
+
+    path = files[0]
+    if path.stat().st_size > MAX_SIZE:
+        raise RuntimeError("File is bigger than Telegram's 50 MB limit")
+    return path, info.get("title", "Audio")
 
 
 # ---------- telegram ----------
@@ -116,7 +145,7 @@ async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
         log.exception("Download failed")
         text = "❌ Download failed. Try another link."
         if DEBUG:
-            text += f"\n\n{str(error)[:300]}"
+            text += f"\n\n{short_reason(error)}"
         await status.edit_text(text)
 
 
@@ -129,7 +158,7 @@ def main():
         ApplicationBuilder()
         .token(BOT_TOKEN)
         .concurrent_updates(True)
-        .write_timeout(60)
+        .write_timeout(300)
         .build()
     )
     app.add_handler(CommandHandler("start", start))
